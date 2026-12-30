@@ -1,0 +1,98 @@
+<header class="topbar">
+  <button class="icon-btn only-small" aria-label="Open menu" (click)="ui.sidebarOpen.set(true)"><wp-icon name="menu" /></button>
+  <h1>{{ heading() }}</h1>
+  @if (store.state() === 'ready') { <span class="count" aria-live="polite">{{ visible().length }}<span class="sr"> issues shown</span></span> }
+  <div class="search">
+    <wp-icon name="search" />
+    <input id="search" type="search" aria-label="Search this list" placeholder="Search" autocomplete="off" [value]="filters().q" (input)="ui.setFilters({ q: $any($event.target).value })" />
+  </div>
+  <div class="segmented" role="group" aria-label="Layout">
+    <button [attr.aria-pressed]="filters().view === 'list'" (click)="ui.setFilters({ view: 'list' })"><wp-icon name="list" /><span>List</span></button>
+    <button [attr.aria-pressed]="filters().view === 'board'" (click)="ui.setFilters({ view: 'board' })"><wp-icon name="board" /><span>Board</span></button>
+  </div>
+  <button class="btn primary new-issue" (click)="ui.compose()"><wp-icon name="plus" /><span>New issue</span></button>
+</header>
+
+<div class="filterbar">
+  <button id="add-filter" class="chip" (click)="ui.addFilter(rect($event))"><wp-icon name="filter" />Filter</button>
+  @for (c of chips(); track c.id) {
+    <span class="chip split">
+      <button (click)="ui.editFilter(c.id, rect($event))"><span class="muted">{{ c.name }}</span> {{ c.text }}</button>
+      <button [attr.aria-label]="'Remove ' + c.name + ' filter'" (click)="removeFilter(c.id)"><wp-icon name="close" /></button>
+    </span>
+  }
+  @if (filtered()) { <button class="link" (click)="ui.clearFilters()">Clear filters</button> }
+  <span class="grow"></span>
+  @if (naming()) {
+    <form class="name-view" (submit)="$event.preventDefault(); saveView(name.value)">
+      <input #name type="text" aria-label="View name" placeholder="Name this view" maxlength="40" autofocus (keydown.escape)="$event.stopPropagation(); naming.set(false)" />
+      <button class="btn" type="submit">Save</button>
+    </form>
+  } @else if (canSave()) { <button class="link" (click)="naming.set(true)">Save view</button> }
+  @if (savedView(); as v) { @if (!changedView()) { <button class="link" (click)="deleteView(v.id)">Delete view</button> } }
+  @if (filters().view === 'list') { <button class="chip" (click)="chooseGroup($event)"><span class="muted">Group</span> {{ filters().group === 'none' ? 'Off' : filters().group }}</button> }
+</div>
+
+@if (store.state() === 'loading') {
+  <div class="skeleton" role="status"><span class="sr">Loading issues</span>
+    @for (w of skeleton; track $index) { <div class="row"><i style="width:16px"></i><i style="width:48px"></i><i [style.width.%]="w"></i></div> }
+  </div>
+} @else if (store.state() === 'error') {
+  <div class="empty"><h2>Your issues couldn’t be opened</h2><p>This browser blocked its local storage. Private windows sometimes do this.</p><button class="btn primary" (click)="store.load()">Try again</button></div>
+} @else if (!store.issues().length) {
+  <div class="empty"><h2>No issues yet</h2><p>Write down the first thing that needs doing. You can add details later.</p><button class="btn primary" (click)="ui.compose()">New issue</button></div>
+} @else if (!visible().length) {
+  <div class="empty"><h2>Nothing matches these filters</h2><p>{{ store.issues().length }} issues are hidden right now.</p><button class="btn" (click)="ui.clearFilters()">Clear filters</button></div>
+} @else if (filters().view === 'list') {
+  <cdk-virtual-scroll-viewport itemSize="44" minBufferPx="440" maxBufferPx="880" class="list" role="grid" tabindex="0" aria-label="Issues" aria-multiselectable="true"
+    [attr.aria-rowcount]="rows().length" [attr.aria-activedescendant]="ui.activeId() ? 'issue-' + ui.activeId() : null">
+    <ng-container *cdkVirtualFor="let row of rows(); trackBy: rowId; let i = index">
+      @if (row.kind === 'group') {
+        <div class="group-row" role="row" [attr.aria-rowindex]="i + 1">
+          <div role="gridcell">
+            <button [attr.aria-expanded]="!collapsed().has(row.option.id)" (click)="toggleGroup(row.option.id)"><wp-glyph [kind]="row.option.glyph!" [value]="row.option.id" />{{ row.option.name }}<span class="count">{{ row.count }}</span></button>
+          </div>
+        </div>
+      } @else {
+        <div class="row" role="row" [id]="'issue-' + row.id" [attr.aria-rowindex]="i + 1" [class.active]="row.id === ui.activeId()" [attr.aria-selected]="ui.selection().has(row.id)" (click)="open(row.issue, $event)">
+          <div role="gridcell" class="cell-check"><input type="checkbox" tabindex="-1" [attr.aria-label]="'Select ' + issueKey(row.issue)" [checked]="ui.selection().has(row.id)" (click)="select(row.issue, $event)" /></div>
+          <div role="gridcell" class="cell-priority"><button class="mark" tabindex="-1" [attr.aria-label]="'Priority: ' + priorityName(row.issue.priority)" (click)="edit('priority', row.issue, $event)"><wp-glyph kind="priority" [value]="'' + row.issue.priority" /></button></div>
+          <div role="gridcell" class="code">{{ issueKey(row.issue) }}</div>
+          <div role="gridcell"><button class="mark" tabindex="-1" [attr.aria-label]="'Status: ' + statusName(row.issue.statusId)" (click)="edit('status', row.issue, $event)"><wp-glyph kind="status" [value]="row.issue.statusId" /></button></div>
+          <div role="gridcell" class="title" [title]="row.issue.title">{{ row.issue.title }}</div>
+          <div role="gridcell" class="labels">@for (l of row.issue.labelIds; track l) { <span class="tag"><wp-glyph kind="label" [value]="l" />{{ labelName(l) }}</span> }</div>
+          <div role="gridcell" class="date">{{ shortDate(row.issue.updatedAt) }}</div>
+          <div role="gridcell"><button class="mark" tabindex="-1" [attr.aria-label]="'Assignee: ' + personName(row.issue.assigneeId)" [title]="personName(row.issue.assigneeId)" (click)="edit('assignee', row.issue, $event)"><wp-glyph kind="person" [value]="row.issue.assigneeId ?? 'none'" /></button></div>
+        </div>
+      }
+    </ng-container>
+  </cdk-virtual-scroll-viewport>
+} @else {
+  <div class="board" cdkDropListGroup>
+    @for (col of columns(); track col.id) {
+      <section class="column" [attr.aria-label]="col.name + ', ' + col.total + ' issues'">
+        <header><wp-glyph kind="status" [value]="col.id" /><h2>{{ col.name }}</h2><span class="count">{{ col.total }}</span><button class="icon-btn" [attr.aria-label]="'New issue in ' + col.name" (click)="ui.compose(col.id)"><wp-icon name="plus" /></button></header>
+        <div class="cards" cdkDropList [cdkDropListData]="col.id" (cdkDropListDropped)="dropped($event)">
+          @for (issue of col.issues; track issue.id) {
+            <article class="card" tabindex="-1" cdkDrag [cdkDragData]="issue.id" [cdkDragStartDelay]="{ touch: 220, mouse: 0 }" (cdkDragStarted)="dragStarted()" (cdkDragEnded)="dragEnded()"
+              [id]="'issue-' + issue.id" [class.active]="issue.id === ui.activeId()" [class.lifted]="issue.id === carried()?.id" [class.selected]="ui.selection().has(issue.id)" (click)="open(issue, $event)">
+              <div class="card-top"><span class="code">{{ issueKey(issue) }}</span><button class="mark" tabindex="-1" [attr.aria-label]="'Assignee: ' + personName(issue.assigneeId)" [title]="personName(issue.assigneeId)" (click)="edit('assignee', issue, $event)"><wp-glyph kind="person" [value]="issue.assigneeId ?? 'none'" /></button></div>
+              <h3>{{ issue.title }}</h3>
+              <div class="card-foot"><button class="mark" tabindex="-1" [attr.aria-label]="'Priority: ' + priorityName(issue.priority)" (click)="edit('priority', issue, $event)"><wp-glyph kind="priority" [value]="'' + issue.priority" /></button>@for (l of issue.labelIds; track l) { <span class="tag"><wp-glyph kind="label" [value]="l" />{{ labelName(l) }}</span> }</div>
+            </article>
+          } @empty { <p class="column-empty">{{ filtered() ? 'No matches here' : 'Drop a card here' }}</p> }
+        </div>
+        @if (col.total > col.issues.length) { <button class="link more" (click)="showMore(col.id)">Show {{ col.total - col.issues.length }} more</button> }
+      </section>
+    }
+  </div>
+}
+
+@if (ui.selection().size) {
+  <div class="bulk" role="toolbar" aria-label="Change selected issues">
+    <strong>{{ ui.selection().size }} selected</strong>
+    @for (f of fields; track f.id) { <button class="btn" (click)="ui.editField(f.id, undefined, rect($event))">{{ f.name }}</button> }
+    <button class="btn danger" (click)="ui.remove()">Delete</button>
+    <button class="icon-btn" aria-label="Clear selection" (click)="ui.closeTop()"><wp-icon name="close" /></button>
+  </div>
+}
